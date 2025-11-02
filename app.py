@@ -398,7 +398,48 @@ def run_analysis(ticker: str, force_retrain: bool = False):
                         # Truncate long headline text for display
                         if 'headline' in details_df.columns:
                             details_df['headline'] = details_df['headline'].astype(str).str.slice(0, 200)
-                        st.dataframe(details_df.head(200), use_container_width=True)
+
+                        # Normalize published date/time if present
+                        if 'published' in details_df.columns:
+                            try:
+                                details_df['published_dt'] = _pd.to_datetime(details_df['published'], errors='coerce')
+                                details_df['published_str'] = details_df['published_dt'].dt.strftime('%Y-%m-%d %H:%M:%S')
+                            except Exception:
+                                details_df['published_str'] = details_df['published'].astype(str)
+
+                        # Compute a simple reliability label from credibility score
+                        if 'credibility' in details_df.columns:
+                            try:
+                                details_df['credibility_pct'] = (details_df['credibility'].astype(float) * 100).round(1)
+                                def _label_cred(x):
+                                    try:
+                                        if x >= 75:
+                                            return 'Likely Reliable'
+                                        elif x >= 50:
+                                            return 'Possibly Reliable'
+                                        else:
+                                            return 'Possibly Low-Quality'
+                                    except Exception:
+                                        return 'Unknown'
+                                details_df['credibility_label'] = details_df['credibility_pct'].apply(_label_cred)
+                            except Exception:
+                                details_df['credibility_pct'] = None
+                                details_df['credibility_label'] = 'Unknown'
+
+                        # Choose display columns (prefer human-friendly order)
+                        display_cols = []
+                        if 'published_str' in details_df.columns:
+                            display_cols.append('published_str')
+                        if 'source' in details_df.columns:
+                            display_cols.append('source')
+                        if 'credibility_pct' in details_df.columns:
+                            display_cols.append('credibility_pct')
+                            display_cols.append('credibility_label')
+                        display_cols += ['sentiment', 'confidence', 'score', 'headline']
+
+                        # Keep only existing cols from the desired list
+                        display_cols = [c for c in display_cols if c in details_df.columns]
+                        st.dataframe(details_df[display_cols].head(200), use_container_width=True)
                     else:
                         st.info("No per-article sentiment details available.")
                 except Exception as e_debug:
