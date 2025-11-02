@@ -1,6 +1,6 @@
 {
   "ticker": "RELIANCE.NS",
-  "last_trained": "2025-11-02T20:27:04.805720",
+  "last_trained": "2025-11-02T20:38:23.995900",
   "model_type": "XGBoost",
   "feature_count": 64,
   "features": [

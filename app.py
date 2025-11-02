@@ -382,6 +382,27 @@ def run_analysis(ticker: str, force_retrain: bool = False):
                 st.write(f"**Negative Ratio:** {sentiment_data.get('negative_ratio', 0)*100:.1f}%")
                 st.write(f"**Neutral Ratio:** {sentiment_data.get('neutral_ratio', 0)*100:.1f}%")
                 st.write(f"**Articles Analyzed:** {sentiment_data.get('article_count', 0)}")
+
+            # Raw sentiment debug panel
+            with st.expander("🔍 Raw sentiment details (for debugging)", expanded=False):
+                try:
+                    # Show the full sentiment_data dict as JSON for quick inspection
+                    st.json(sentiment_data)
+
+                    # If there are per-article details, show them in a table
+                    details = sentiment_data.get('details', []) if isinstance(sentiment_data, dict) else []
+                    if details:
+                        # Convert to DataFrame and show a concise set of columns
+                        import pandas as _pd
+                        details_df = _pd.DataFrame(details)
+                        # Truncate long headline text for display
+                        if 'headline' in details_df.columns:
+                            details_df['headline'] = details_df['headline'].astype(str).str.slice(0, 200)
+                        st.dataframe(details_df.head(200), use_container_width=True)
+                    else:
+                        st.info("No per-article sentiment details available.")
+                except Exception as e_debug:
+                    st.warning(f"Could not render raw sentiment details: {e_debug}")
         
         # ============ PREDICTION TAB ============
         with tab_prediction:
