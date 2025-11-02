@@ -191,7 +191,7 @@ def run_analysis(ticker: str, force_retrain: bool = False):
         
         # Prepare technical indicators
         technical_df = add_technical_indicators(historical_data.copy())
-        
+
         # Fetch sentiment
         with st.spinner("📰 Analyzing news sentiment..."):
             sentiment_data = get_sentiment_features(
@@ -199,17 +199,57 @@ def run_analysis(ticker: str, force_retrain: bool = False):
                 ticker,
                 days_back=30
             )
+
+        # If sentiment fetch returned no articles, warn so user knows why
+        # Sentiment may be all zeros in that case.
+        if sentiment_data.get('article_count', 0) == 0:
+            st.warning("⚠️ No news articles found for sentiment analysis — sentiment features will be defaulted to neutral/zero.")
         
         # Get or train model
         with st.spinner("🤖 Loading model..."):
             predictor = get_or_train_model(ticker, force_retrain)
         
-        # Prepare features for prediction
-        features_df = prepare_features_for_model(technical_df, fundamentals)
-        feature_names = get_feature_importance_names(features_df)
-        
-        # Get latest features and sanitize numeric types
-        latest_features_raw = features_df[feature_names].iloc[-1].values
+        # Prepare features for prediction (include sentiment features)
+        features_df = prepare_features_for_model(technical_df, fundamentals, sentiment_data)
+        # Keep a full copy of the runtime features for UI/plots
+        full_features_df = features_df.copy()
+        # Feature names detected from the freshly-prepared dataframe
+        runtime_feature_names = get_feature_importance_names(full_features_df)
+
+        # Build a separate dataframe aligned to the model's expected features
+        model_features_df = full_features_df.copy()
+
+        # If we have a trained model, prefer its saved feature ordering and
+        # ensure the model_features_df contains the same columns (fill missing
+        # ones with zeros and reorder). This prevents shape mismatches between
+        # the StandardScaler/model and the prepared features (the common cause
+        # of the 59 vs 64 feature error). We keep `full_features_df` intact
+        # for UI usage (so raw columns like 'Close' remain available).
+        if getattr(predictor, 'is_trained', False) and getattr(predictor, 'feature_names', None):
+            model_feature_names = list(predictor.feature_names)
+            # Add any missing columns to model_features_df with zeros
+            missing = [c for c in model_feature_names if c not in model_features_df.columns]
+            if missing:
+                for c in missing:
+                    model_features_df[c] = 0
+                st.warning(f"Prediction warning: missing features were added with zeros: {', '.join(missing[:6])}{'...' if len(missing)>6 else ''}")
+
+            # If there are unexpected extra features in the runtime frame, drop them
+            extra = [c for c in model_features_df.columns if c not in model_feature_names]
+            if extra:
+                # Only drop non-essential/auto columns (keep Date/Open/High/Low/Close/Volume in full_features_df)
+                safe_drop = [c for c in extra if c not in ['Date','Open','High','Low','Close','Volume']]
+                if safe_drop:
+                    model_features_df = model_features_df.drop(columns=safe_drop)
+
+            # Reorder to model's feature ordering into a clean DF used for model input
+            model_features_df = model_features_df.reindex(columns=model_feature_names, fill_value=0)
+            feature_names = model_feature_names
+        else:
+            feature_names = runtime_feature_names
+
+        # Use the model-aligned dataframe for prediction; keep full_features_df for UI
+        latest_features_raw = model_features_df[feature_names].iloc[-1].values
         latest_features = sanitize_numeric_array(latest_features_raw)
 
         # Ensure shape for model predict (many models expect 2D input)
@@ -218,7 +258,7 @@ def run_analysis(ticker: str, force_retrain: bool = False):
         else:
             latest_features_for_pred = latest_features
 
-        # Make prediction (handle models that return array vs scalar)
+        # Make prediction (predictor.predict will handle scaling internally)
         pred_out = predictor.predict(latest_features_for_pred)
         try:
             predicted_price = float(pred_out[0]) if hasattr(pred_out, '__len__') else float(pred_out)
@@ -370,9 +410,23 @@ def run_analysis(ticker: str, force_retrain: bool = False):
             
             # Generate SHAP explanations
             try:
+                # Prepare input for SHAP: SHAP expects inputs in the same space
+                # the model was trained on. Our model was trained on scaled
+                # features, so transform the latest features with the saved
+                # scaler before calling the explainer.
+                shap_input = latest_features
+                try:
+                    if getattr(predictor, 'scaler', None) is not None:
+                        # latest_features_for_pred is 2D; scaler expects 2D
+                        shap_input = predictor.scaler.transform(latest_features_for_pred)
+                        # Flatten to 1D for single-sample convenience in downstream code
+                        shap_input = shap_input.flatten()
+                except Exception as e_shap_scale:
+                    st.warning(f"Could not scale features for SHAP: {e_shap_scale}")
+
                 shap_exp = generate_shap_explanations(
                     predictor.model,
-                    latest_features,
+                    shap_input,
                     feature_names
                 )
                 
@@ -382,6 +436,78 @@ def run_analysis(ticker: str, force_retrain: bool = False):
                         plot_feature_importance(shap_exp['feature_importance']),
                         use_container_width=True
                     )
+
+                    # Diagnostics and comparison: SHAP vs model feature_importances_
+                    try:
+                        with st.expander("🔎 Diagnostics & Feature Importance (SHAP vs Model)", expanded=False):
+                            # Compute per-feature variance and missing counts from the
+                            # full runtime dataframe. We reindex to the model's
+                            # feature ordering and fill missing columns with zeros so
+                            # diagnostics never fail due to missing runtime columns.
+                            stats_df = None
+                            try:
+                                # Use full_features_df (kept intact for UI) and
+                                # reindex to match feature_names expected by the model
+                                runtime_for_stats = full_features_df.reindex(columns=feature_names, fill_value=0)
+                                variance = runtime_for_stats.var().fillna(0)
+                                missing = runtime_for_stats.isnull().sum()
+                                stats_df = (
+                                    pd.DataFrame({
+                                        'Feature': feature_names,
+                                        'Variance': [float(variance.get(f, 0.0)) for f in feature_names],
+                                        'MissingCount': [int(missing.get(f, 0)) for f in feature_names]
+                                    })
+                                )
+                            except Exception as e_stats:
+                                st.warning(f"Could not compute feature stats: {e_stats}")
+
+                            # Get tree-based importance (global) if available
+                            tree_importances = None
+                            try:
+                                model = getattr(predictor, 'model', None)
+                                if model is not None:
+                                    if hasattr(model, 'feature_importances_'):
+                                        arr = getattr(model, 'feature_importances_')
+                                        tree_importances = [float(x) for x in arr]
+                                    else:
+                                        # fallback for xgboost Booster
+                                        try:
+                                            booster = model.get_booster()
+                                            score = booster.get_score(importance_type='weight')
+                                            tree_importances = [float(score.get(f, 0.0)) for f in feature_names]
+                                        except Exception:
+                                            tree_importances = [0.0 for _ in feature_names]
+                                else:
+                                    tree_importances = [0.0 for _ in feature_names]
+                            except Exception as e_tree:
+                                st.warning(f"Could not read model.importances: {e_tree}")
+                                tree_importances = [0.0 for _ in feature_names]
+
+                            # SHAP importances (per-feature)
+                            try:
+                                shap_df = shap_exp['feature_importance'].set_index('Feature')
+                                shap_map = {r: float(v) for r, v in zip(shap_df.index, shap_df['Importance'])}
+                                shap_list = [float(shap_map.get(f, 0.0)) for f in feature_names]
+                            except Exception:
+                                shap_list = [0.0 for _ in feature_names]
+
+                            # Combine into a single table
+                            compare_df = pd.DataFrame({
+                                'Feature': feature_names,
+                                'SHAP_Importance': shap_list,
+                                'Tree_Importance': tree_importances
+                            })
+
+                            if stats_df is not None:
+                                compare_df = compare_df.merge(stats_df, on='Feature', how='left')
+
+                            # Sort by SHAP importance for display
+                            compare_df = compare_df.sort_values('SHAP_Importance', ascending=False).reset_index(drop=True)
+
+                            st.write("Feature diagnostics and comparison (top 30 shown):")
+                            st.dataframe(compare_df.head(30), use_container_width=True)
+                    except Exception as e_diag:
+                        st.warning(f"Diagnostics failed: {e_diag}")
                     
                     # Grouped importance: use the richer structure returned by generate_shap_explanations
                     grouped_imp = shap_exp.get('grouped_importance', {})

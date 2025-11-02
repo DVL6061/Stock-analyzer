@@ -15,6 +15,7 @@ from datetime import datetime
 import json
 
 from modules.data_fetcher import fetch_historical_data, fetch_fundamental_data
+from modules.sentiment_analyzer import get_sentiment_features
 from modules.feature_engineering import (add_technical_indicators, prepare_features_for_model, 
                                          create_target_variable, get_feature_importance_names)
 from utils.helpers import ensure_directories, save_metadata
@@ -53,13 +54,21 @@ class StockPredictor:
             
             # Fetch fundamental data
             fundamentals = fetch_fundamental_data(ticker)
+
+            # Fetch sentiment features (to be included as model inputs)
+            try:
+                sentiment = get_sentiment_features(fundamentals.get('company_name', ticker), ticker, days_back=30)
+                st.info("📰 Sentiment features fetched")
+            except Exception:
+                sentiment = None
+                st.info("📰 Could not fetch sentiment features; continuing without them")
             
             # Add technical indicators
             df = add_technical_indicators(df)
             st.info(f"✅ Added technical indicators")
             
-            # Prepare features
-            df = prepare_features_for_model(df, fundamentals)
+            # Prepare features (include fundamentals and sentiment)
+            df = prepare_features_for_model(df, fundamentals, sentiment)
             st.info(f"✅ Prepared features")
             
             # Create target variable (predict next day's close)

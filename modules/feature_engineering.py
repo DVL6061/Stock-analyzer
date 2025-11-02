@@ -183,7 +183,7 @@ def add_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
         return df
 
 
-def prepare_features_for_model(df: pd.DataFrame, fundamentals: dict = None) -> pd.DataFrame:
+def prepare_features_for_model(df: pd.DataFrame, fundamentals: dict = None, sentiment: dict = None) -> pd.DataFrame:
     """
     Prepare final feature set for model training
     
@@ -283,6 +283,48 @@ def prepare_features_for_model(df: pd.DataFrame, fundamentals: dict = None) -> p
                     df['Dividend_Yield'] = 0
             else:
                 df['Dividend_Yield'] = 0
+
+        # Create interactions between fundamentals and price-derived signals so
+        # fundamentals are represented as dynamic features (helpful when they
+        # are constant across time for a single ticker). We multiply each
+        # fundamental by a few price features that vary over time so the
+        # resulting interaction features have variance for the model to use.
+        try:
+            price_interaction_cols = []
+            if 'Close' in df.columns:
+                price_interaction_cols.append('Close')
+            if 'Close_Lag_1' in df.columns:
+                price_interaction_cols.append('Close_Lag_1')
+            if 'EMA_12' in df.columns:
+                price_interaction_cols.append('EMA_12')
+
+            fundamental_cols = [c for c in ['PE_Ratio', 'Market_Cap_Log', 'ROE', 'Profit_Margin', 'Debt_to_Equity', 'Beta', 'Dividend_Yield'] if c in df.columns]
+
+            for fcol in fundamental_cols:
+                for pcol in price_interaction_cols:
+                    new_col = f"{fcol}_x_{pcol}"
+                    # multiply and safely replace infs/nans
+                    df[new_col] = df[fcol].astype(float) * df[pcol].astype(float)
+                    df[new_col] = df[new_col].replace([np.inf, -np.inf], 0).fillna(0)
+        except Exception:
+            # Non-critical: if interaction creation fails, continue without them
+            pass
+
+        # Add sentiment features if provided
+        if sentiment and isinstance(sentiment, dict):
+            try:
+                df['Sentiment_Score'] = float(sentiment.get('sentiment_score', sentiment.get('avg_score', 0)))
+                df['Sentiment_Positive_Ratio'] = float(sentiment.get('positive_ratio', 0))
+                df['Sentiment_Negative_Ratio'] = float(sentiment.get('negative_ratio', 0))
+                df['Sentiment_Neutral_Ratio'] = float(sentiment.get('neutral_ratio', 0))
+                df['Sentiment_Article_Count'] = int(sentiment.get('article_count', sentiment.get('total_articles', 0) or 0))
+            except Exception:
+                # If sentiment values are invalid, fill zeros
+                df['Sentiment_Score'] = 0
+                df['Sentiment_Positive_Ratio'] = 0
+                df['Sentiment_Negative_Ratio'] = 0
+                df['Sentiment_Neutral_Ratio'] = 0
+                df['Sentiment_Article_Count'] = 0
         
         # Final cleanup
         df = df.fillna(0)
