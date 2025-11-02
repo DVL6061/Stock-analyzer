@@ -7,6 +7,9 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 import streamlit as st
+import numpy as np
+import re
+import ast
 
 
 def ensure_directories():
@@ -139,3 +142,79 @@ def calculate_change_percentage(current, previous):
     if previous == 0 or previous is None:
         return 0
     return ((current - previous) / previous) * 100
+
+
+def sanitize_numeric_array(arr):
+    """
+    Convert array-like (list, pandas Series, numpy array) containing numeric-like
+    values (including strings like "[1.3703573E3]" or scientific notation)
+    into a numpy array of floats with the original shape preserved.
+
+    Non-convertible entries become np.nan.
+    """
+    if arr is None:
+        return np.array([])
+
+    # Try to create a numpy array first
+    try:
+        a = np.asarray(arr)
+    except Exception:
+        a = np.array([arr])
+
+    # Flatten iterate and parse
+    parsed = []
+    for v in a.flatten():
+        if v is None:
+            parsed.append(np.nan)
+            continue
+
+        # Already numeric
+        if isinstance(v, (int, float, np.floating, np.integer)):
+            parsed.append(float(v))
+            continue
+
+        # Strings that might contain bracketed numbers or lists
+        if isinstance(v, str):
+            s = v.strip()
+
+            # Common placeholder checks
+            if s == '' or s.lower() in ['nan', 'none']:
+                parsed.append(np.nan)
+                continue
+
+            # Remove outer square brackets if present
+            if s.startswith('[') and s.endswith(']'):
+                s = s[1:-1].strip()
+
+            # Remove commas used as thousand separators
+            s = s.replace(',', '')
+
+            # Try literal eval (handles things like '1.23', '1e3', '[1.23]')
+            try:
+                val = ast.literal_eval(s)
+                # If it's a list/tuple, take the first element
+                if isinstance(val, (list, tuple)) and len(val) > 0:
+                    val = val[0]
+                parsed.append(float(val))
+                continue
+            except Exception:
+                # Fall back to removing non-numeric characters and parse
+                s2 = re.sub(r"[^0-9eE+\-\.]+", "", s)
+                try:
+                    parsed.append(float(s2))
+                    continue
+                except Exception:
+                    parsed.append(np.nan)
+                    continue
+
+        # Any other type -> try float conversion
+        try:
+            parsed.append(float(v))
+        except Exception:
+            parsed.append(np.nan)
+
+    parsed = np.asarray(parsed, dtype=float)
+    try:
+        return parsed.reshape(a.shape)
+    except Exception:
+        return parsed

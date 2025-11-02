@@ -18,6 +18,8 @@ from modules.data_fetcher import fetch_historical_data, fetch_fundamental_data
 from modules.feature_engineering import (add_technical_indicators, prepare_features_for_model, 
                                          create_target_variable, get_feature_importance_names)
 from utils.helpers import ensure_directories, save_metadata
+import shap
+import traceback
 
 
 class StockPredictor:
@@ -134,6 +136,8 @@ class StockPredictor:
             st.info("🤖 Training XGBoost model...")
             
             # Train XGBoost
+            # Set a numeric base_score explicitly to avoid serialization/type issues
+            base_score = float(np.mean(y_train)) if len(y_train) > 0 else 0.5
             self.model = xgb.XGBRegressor(
                 n_estimators=500,
                 learning_rate=0.05,
@@ -141,6 +145,7 @@ class StockPredictor:
                 subsample=0.8,
                 colsample_bytree=0.8,
                 objective='reg:squarederror',
+                base_score=base_score,
                 random_state=42,
                 n_jobs=-1,
                 verbosity=0
@@ -284,6 +289,24 @@ class StockPredictor:
             self.model = joblib.load(model_path)
             self.scaler = joblib.load(scaler_path)
             self.feature_names = joblib.load(features_path)
+
+            # Validate model sanity for SHAP compatibility. Some saved boosters may
+            # contain string-encoded numeric parameters which break shap.TreeExplainer.
+            # Try creating a TreeExplainer; if it fails with a conversion error,
+            # consider the model corrupted and signal failure so the caller can retrain.
+            try:
+                _ = shap.TreeExplainer(self.model)
+            except Exception as e:
+                tb = traceback.format_exc()
+                print(f"Loaded model appears corrupted for SHAP (will be ignored): {tb}")
+                # Optionally remove corrupted files to force retraining next time
+                try:
+                    model_path.unlink(missing_ok=True)
+                    scaler_path.unlink(missing_ok=True)
+                    features_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                return False
             
             self.is_trained = True
             return True

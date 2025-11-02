@@ -28,7 +28,7 @@ from modules.visualizations import (plot_candlestick_chart, plot_prediction_char
 from modules.explainer import generate_shap_explanations, get_grouped_feature_importance, generate_prediction_explanation
 from modules.pdf_generator import generate_pdf_report, download_pdf_button
 from utils.helpers import (ensure_directories, format_currency, format_large_number, 
-                           get_recommendation_emoji, calculate_change_percentage)
+                           get_recommendation_emoji, calculate_change_percentage, sanitize_numeric_array)
 
 # Load environment variables
 load_dotenv()
@@ -128,8 +128,11 @@ def render_search_bar():
     
     with col3:
         force_retrain = st.checkbox("🔄 Retrain Model")
+
+    # Perplexity usage toggle (default off)
+    use_perplexity = st.checkbox("🧠 Use Perplexity for ticker lookup (experimental)", value=False)
     
-    return search_query, search_btn, force_retrain
+    return search_query, search_btn, force_retrain, use_perplexity
 
 
 def get_ticker_from_search(search_query: str) -> str:
@@ -138,8 +141,16 @@ def get_ticker_from_search(search_query: str) -> str:
         st.warning("Please enter a company name or ticker symbol")
         return None
     
+    # read checkbox value from session state if present (render_search_bar sets it)
+    use_perplexity = st.session_state.get('use_perplexity', False) if 'use_perplexity' in st.session_state else False
+    # Alternatively, try to read the widget directly if available
+    try:
+        use_perplexity = st.session_state.get('use_perplexity', use_perplexity)
+    except Exception:
+        pass
+
     with st.spinner("🤖 Finding ticker symbol..."):
-        ticker_info = get_ticker_info(search_query)
+        ticker_info = get_ticker_info(search_query, use_perplexity)
         
         if ticker_info:
             ticker = ticker_info['ticker']
@@ -197,11 +208,22 @@ def run_analysis(ticker: str, force_retrain: bool = False):
         features_df = prepare_features_for_model(technical_df, fundamentals)
         feature_names = get_feature_importance_names(features_df)
         
-        # Get latest features
-        latest_features = features_df[feature_names].iloc[-1].values
-        
-        # Make prediction
-        predicted_price = predictor.predict(latest_features)
+        # Get latest features and sanitize numeric types
+        latest_features_raw = features_df[feature_names].iloc[-1].values
+        latest_features = sanitize_numeric_array(latest_features_raw)
+
+        # Ensure shape for model predict (many models expect 2D input)
+        if latest_features.ndim == 1:
+            latest_features_for_pred = latest_features.reshape(1, -1)
+        else:
+            latest_features_for_pred = latest_features
+
+        # Make prediction (handle models that return array vs scalar)
+        pred_out = predictor.predict(latest_features_for_pred)
+        try:
+            predicted_price = float(pred_out[0]) if hasattr(pred_out, '__len__') else float(pred_out)
+        except Exception:
+            predicted_price = float(pred_out)
         
         # Calculate metrics
         current_price = recent_price.get('current_price', features_df['Close'].iloc[-1])
@@ -361,20 +383,42 @@ def run_analysis(ticker: str, force_retrain: bool = False):
                         use_container_width=True
                     )
                     
-                    # Grouped importance
-                    grouped_imp = get_grouped_feature_importance(shap_exp['shap_values'], feature_names)
-                    
+                    # Grouped importance: use the richer structure returned by generate_shap_explanations
+                    grouped_imp = shap_exp.get('grouped_importance', {})
+
                     col1, col2, col3 = st.columns(3)
-                    
-                    for idx, (category, importance) in enumerate(grouped_imp.items()):
+
+                    # Display category percent and the actual feature names under each metric
+                    for idx, (category, info) in enumerate(grouped_imp.items()):
+                        percent = info.get('percent', 0.0)
+                        features_list = info.get('features', [])
+                        note = info.get('note', None)
+
+                        # Show percent as metric
+                        label = f"{percent:.1f}%"
                         if idx % 3 == 0:
-                            col1.metric(category, f"{importance:.1f}%")
+                            target_col = col1
                         elif idx % 3 == 1:
-                            col2.metric(category, f"{importance:.1f}%")
+                            target_col = col2
                         else:
-                            col3.metric(category, f"{importance:.1f}%")
-                    
+                            target_col = col3
+
+                        target_col.metric(category, label)
+                        # Show feature names (shortened if long)
+                        if features_list:
+                            # join with comma, truncate if too long
+                            features_text = ', '.join(features_list)
+                            if len(features_text) > 240:
+                                features_text = features_text[:237] + '...'
+                            target_col.caption(features_text)
+
+                        if note:
+                            target_col.info(note)
+
                     st.divider()
+                    # Show a short explanation about what these percentages mean
+                    if 'grouped_explanation' in shap_exp:
+                        st.info(shap_exp['grouped_explanation'])
                     
                     # Explanation text
                     st.markdown(generate_prediction_explanation(
@@ -458,6 +502,73 @@ def main():
         )
         
         st.divider()
+        # Perplexity API key management
+        st.markdown("### 🔐 Perplexity API Key")
+        current_key = os.getenv('PERPLEXITY_API_KEY', '')
+        key_input = st.text_input("Perplexity API Key (optional)", value=current_key, type="password")
+
+        # Perplexity model name (required for API use); if not set the app will fall back
+        current_model = os.getenv('PERPLEXITY_MODEL', '')
+        model_input = st.text_input("Perplexity Model Name (required for API use)", value=current_model)
+
+        if st.button("Save Perplexity Key"):
+            # Update .env file safely
+            env_path = os.path.join(os.getcwd(), '.env')
+            try:
+                lines = []
+                if os.path.exists(env_path):
+                    with open(env_path, 'r') as f:
+                        lines = f.readlines()
+
+                found = False
+                out_lines = []
+                for line in lines:
+                    if line.strip().startswith('PERPLEXITY_API_KEY='):
+                        out_lines.append(f"PERPLEXITY_API_KEY={key_input}\n")
+                        found = True
+                    else:
+                        out_lines.append(line)
+
+                if not found:
+                    out_lines.append(f"PERPLEXITY_API_KEY={key_input}\n")
+
+                with open(env_path, 'w') as f:
+                    f.writelines(out_lines)
+
+                # Update process environment too
+                os.environ['PERPLEXITY_API_KEY'] = key_input
+                st.success("✅ Perplexity API key saved to .env and applied to current session.")
+            except Exception as e:
+                st.error(f"Could not save API key: {str(e)}")
+
+        # Allow saving/updating the required model name too
+        if st.button("Save Perplexity Model"):
+            env_path = os.path.join(os.getcwd(), '.env')
+            try:
+                lines = []
+                if os.path.exists(env_path):
+                    with open(env_path, 'r') as f:
+                        lines = f.readlines()
+
+                found = False
+                out_lines = []
+                for line in lines:
+                    if line.strip().startswith('PERPLEXITY_MODEL='):
+                        out_lines.append(f"PERPLEXITY_MODEL={model_input}\n")
+                        found = True
+                    else:
+                        out_lines.append(line)
+
+                if not found:
+                    out_lines.append(f"PERPLEXITY_MODEL={model_input}\n")
+
+                with open(env_path, 'w') as f:
+                    f.writelines(out_lines)
+
+                os.environ['PERPLEXITY_MODEL'] = model_input
+                st.success("✅ Perplexity model name saved to .env and applied to current session.")
+            except Exception as e:
+                st.error(f"Could not save Perplexity model: {str(e)}")
         
         st.markdown("### ℹ️ About")
         st.info("""
@@ -474,8 +585,11 @@ def main():
         """)
     
     # Main content
-    search_query, search_btn, force_retrain = render_search_bar()
+    search_query, search_btn, force_retrain, use_perplexity = render_search_bar()
     
+    # Store the user's Perplexity toggle in session state for use by helper functions
+    st.session_state['use_perplexity'] = use_perplexity
+
     if search_btn or search_query:
         ticker = get_ticker_from_search(search_query)
         
