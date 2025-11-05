@@ -1,6 +1,6 @@
 {
   "ticker": "LGEINDIA.NS",
-  "last_trained": "2025-11-03T05:39:43.967338",
+  "last_trained": "2025-11-05T03:54:46.238398",
   "model_type": "XGBoost",
   "feature_count": 64,
   "features": [

@@ -1,6 +1,6 @@
 {
   "ticker": "NHPC.NS",
-  "last_trained": "2025-11-03T05:58:44.816658",
+  "last_trained": "2025-11-05T03:42:03.042220",
   "model_type": "XGBoost",
   "feature_count": 64,
   "features": [

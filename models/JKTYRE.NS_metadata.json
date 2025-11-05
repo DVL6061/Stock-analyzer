@@ -1,6 +1,6 @@
 {
   "ticker": "JKTYRE.NS",
-  "last_trained": "2025-11-03T05:45:53.517479",
+  "last_trained": "2025-11-05T03:39:24.151342",
   "model_type": "XGBoost",
   "feature_count": 64,
   "features": [
