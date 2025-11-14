@@ -1,6 +1,6 @@
 """
 Stock Analysis and Prediction Platform - Main Application
-Professional Grade Stock Market Analysis Tool with AI Predictions
+Professional Grade Stock Market Analysis Tool with Predictions
 
 Author: Your Name
 Version: 1.0.0
@@ -35,7 +35,7 @@ load_dotenv()
 
 # Page configuration
 st.set_page_config(
-    page_title="📈 AI Stock Analyzer",
+    page_title="📈 Stock Analyzer",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -105,8 +105,8 @@ def render_header():
     
     with col2:
         st.markdown("""
-        <h1 style='text-align: center; color: #00D9FF;'>📈 AI Stock Analyzer</h1>
-        <p style='text-align: center; color: #FAFAFA;'>Professional AI-Powered Stock Analysis & Price Prediction</p>
+        <h1 style='text-align: center; color: #00D9FF;'>📈 Stock Analyzer</h1>
+        <p style='text-align: center; color: #FAFAFA;'>Professional Grade Stock Analysis & Price Prediction</p>
         """, unsafe_allow_html=True)
 
 
@@ -760,11 +760,11 @@ def main():
         
         st.markdown("### ℹ️ About")
         st.info("""
-        **AI Stock Analyzer** is a professional-grade stock analysis platform
+        ** Stock Analyzer** is a professional-grade stock analysis platform
         powered by machine learning and AI.
         
         **Features:**
-        - 🤖 AI Price Predictions
+        - 🤖 Price Predictions
         - 📊 Technical Analysis
         - 📰 News Sentiment Analysis
         - 🔍 Model Explainability (SHAP)

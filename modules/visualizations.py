@@ -70,7 +70,7 @@ def plot_prediction_chart(df: pd.DataFrame, current_price: float,
     Args:
         df: DataFrame with historical prices
         current_price: Current stock price
-        predicted_price: AI predicted price
+        predicted_price: predicted price
         confidence: Model confidence percentage
     
     Returns:
@@ -112,7 +112,7 @@ def plot_prediction_chart(df: pd.DataFrame, current_price: float,
         marker=dict(size=15, color=marker_color, symbol='star'),
         text=['Prediction'],
         textposition='top center',
-        name='AI Prediction',
+        name='Prediction',
         hovertext=f"Predicted: ₹{predicted_price:.2f}<br>Change: {change_pct:.2f}%<br>Confidence: {confidence:.1f}%"
     ))
     

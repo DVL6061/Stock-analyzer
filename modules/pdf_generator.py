@@ -185,9 +185,9 @@ def generate_pdf_report(ticker: str, analysis_data: dict) -> BytesIO:
         story.append(Paragraph(sentiment_text, normal_style))
         story.append(Spacer(1, 0.3*inch))
         
-        # AI Prediction Explanation
+        # Prediction Explanation
         story.append(PageBreak())
-        story.append(Paragraph("AI Prediction Explanation", heading_style))
+        story.append(Paragraph("Prediction Explanation", heading_style))
         
         explanation = analysis_data.get('explanation', 'No explanation available')
         story.append(Paragraph(explanation, normal_style))
@@ -198,7 +198,7 @@ def generate_pdf_report(ticker: str, analysis_data: dict) -> BytesIO:
         
         disclaimer = Paragraph(
             "<b>Disclaimer:</b> This report is generated for informational and educational purposes only. "
-            "It is NOT financial advice. The predictions made by the AI model are based on historical data "
+            "It is NOT financial advice. The predictions made by the model are based on historical data "
             "and machine learning algorithms, which may not accurately predict future stock performance. "
             "Stock market investments carry risk of loss. Please consult with a certified financial advisor "
             "before making any investment decisions. Past performance does not guarantee future results.",
